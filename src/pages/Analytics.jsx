@@ -906,6 +906,32 @@ const getSummaryAverageFormula = (columnLetter, firstDataRow, lastDataRow) => {
   };
 };
 
+const getExcelMeanFormula = (rowNumber, includeCosts) => {
+  // P..W are the 8 dimension columns; T is Costs.
+  const range = includeCosts
+    ? `P${rowNumber}:W${rowNumber}`
+    : `P${rowNumber}:S${rowNumber},U${rowNumber}:W${rowNumber}`;
+  return { formula: `IFERROR(ROUND(AVERAGE(${range}),2)," -")` };
+};
+
+const roundToTwo = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+const averageNumbers = (values = []) => {
+  const numbers = values.filter((value) => Number.isFinite(value));
+  if (!numbers.length) return null;
+  return numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
+};
+
+// Mirrors the worksheet formulas: average of the rounded column averages.
+const getExcelRowMean = (dimensionMeans, includeCosts) => {
+  const mean = averageNumbers(
+    dimensionMeans
+      .filter((_value, index) => includeCosts || index !== COSTS_DIMENSION_INDEX)
+      .map((value) => (Number.isFinite(value) ? roundToTwo(value) : null)),
+  );
+  return mean === null ? null : roundToTwo(mean);
+};
+
 const getSummaryCountFormula = (columnLetter, firstDataRow, lastDataRow) => {
   if (lastDataRow < firstDataRow) return "";
   return {
@@ -1168,6 +1194,7 @@ const addRawDataWorksheet = ({
   officeDisplayName = officeName,
   records,
   reportMonthDate,
+  includeCosts = false,
 }) => {
   const sheetName = getUniqueExcelSheetName(officeName, usedSheetNames);
   const worksheet = workbook.addWorksheet(sheetName);
@@ -1218,16 +1245,17 @@ const addRawDataWorksheet = ({
   );
 
   ["P", "Q", "R", "S", "T", "U", "V", "W"].forEach((columnLetter, index) => {
-    summaryRow.getCell(16 + index).value = getSummaryAverageFormula(
-      columnLetter,
-      firstDataRow,
-      lastDataRow,
-    );
+    // Costs has no average for offices that are not exempted.
+    summaryRow.getCell(16 + index).value =
+      index === COSTS_DIMENSION_INDEX && !includeCosts
+        ? "-"
+        : getSummaryAverageFormula(columnLetter, firstDataRow, lastDataRow);
   });
 
-  summaryRow.getCell(24).value = {
-    formula: `IFERROR(ROUND(AVERAGE(P${summaryRowNumber}:W${summaryRowNumber}),2)," -")`,
-  };
+  summaryRow.getCell(24).value = getExcelMeanFormula(
+    summaryRowNumber,
+    includeCosts,
+  );
   summaryRow.commit();
 
   applyRawDataSheetFormatting(worksheet, summaryRowNumber);
@@ -1279,6 +1307,11 @@ const addSummaryOneWorksheet = ({
         result: row.customerCount || 0,
       };
       for (let index = 0; index < 8; index += 1) {
+        if (index === COSTS_DIMENSION_INDEX && !row.includeCosts) {
+          worksheet.getCell(rowNumber, 3 + index).value = "-";
+          continue;
+        }
+
         worksheet.getCell(rowNumber, 3 + index).value =
           row.dimensionMeans[index] === null || row.dimensionMeans[index] === undefined
             ? " -"
@@ -1436,10 +1469,40 @@ const buildAnalyticsExcelWorkbook = ({
 
   const usedSheetNames = new Set();
   const sheetMap = new Map();
-  const officeRowsForExcel = officeAnalyticsRows.map((row) => ({
-    ...row,
-    excelOfficeName: toOfficialOfficePrintName(row.office, offices),
-  }));
+  const officeRowsForExcel = officeAnalyticsRows.map((row) => {
+    const excelOfficeName = toOfficialOfficePrintName(row.office, offices);
+    const includeCosts =
+      isCostOnlyPrintOffice(row.office) ||
+      isCostOnlyPrintOffice(excelOfficeName);
+    const meanSatisfaction = getExcelRowMean(row.dimensionMeans, includeCosts);
+
+    return {
+      ...row,
+      excelOfficeName,
+      includeCosts,
+      meanSatisfaction,
+      satisfactionDescription: getSatisfactionDescription(meanSatisfaction),
+    };
+  });
+
+  const rowsWithFeedback = officeRowsForExcel.filter(
+    (row) => row.hasFeedbackData,
+  );
+  const overallMean = averageNumbers(
+    rowsWithFeedback.map((row) => row.meanSatisfaction),
+  );
+  const excelOverallRow = {
+    customerCount: summaryOverallRow.customerCount,
+    dimensionMeans: Array.from({ length: 8 }, (_, index) =>
+      averageNumbers(
+        rowsWithFeedback
+          .filter((row) => index !== COSTS_DIMENSION_INDEX || row.includeCosts)
+          .map((row) => row.dimensionMeans[index]),
+      ),
+    ),
+    meanSatisfaction: overallMean,
+    satisfactionDescription: getSatisfactionDescription(overallMean),
+  };
 
   officeRowsForExcel.forEach((officeRow) => {
     if (isAllOfficesExcelSheet(officeRow.office)) return;
@@ -1455,6 +1518,7 @@ const buildAnalyticsExcelWorkbook = ({
       officeDisplayName: officeRow.excelOfficeName,
       records,
       reportMonthDate,
+      includeCosts: officeRow.includeCosts,
     });
     sheetMap.set(officeRow.office, sheetInfo);
   });
@@ -1473,7 +1537,7 @@ const buildAnalyticsExcelWorkbook = ({
     workbook,
     officeAnalyticsRows: officeRowsForExcel,
     sheetMap,
-    summaryOverallRow,
+    summaryOverallRow: excelOverallRow,
   });
   addSummaryTwoWorksheet({
     workbook,
@@ -1964,6 +2028,17 @@ const Analytics = ({ setActiveTab }) => {
       if (unsub) unsub();
     };
   }, []);
+
+  // The Firestore "offices" collection is the only source of office names.
+  const registeredOffices = useMemo(
+    () =>
+      offices.filter(
+        (office) =>
+          (office.role || "").toLowerCase() !== "super" &&
+          !isAllOfficesExcelSheet(office.name || office.officialName),
+      ),
+    [offices],
+  );
 
   // Fetch ALL visits (simplified approach)
   useEffect(() => {
@@ -2554,19 +2629,12 @@ const Analytics = ({ setActiveTab }) => {
       }
     };
 
-    if (currentUser?.type === "OfficeAdmin") {
-      addOffice(currentUser.originalOffice || currentUser.office);
-    }
-
-    offices
-      .filter((office) => (office?.role || "").toLowerCase() !== "super")
-      .forEach((office) => addOffice(office?.name || office?.officialName));
-
-    visits.forEach((visit) => addOffice(visit?.office));
-    feedbacks.forEach((feedback) => addOffice(feedback?.office));
+    registeredOffices.forEach((office) =>
+      addOffice(office.name || office.officialName),
+    );
 
     return [...officeMap.values()].sort((a, b) => a.localeCompare(b));
-  }, [currentUser, offices, visits, feedbacks]);
+  }, [registeredOffices]);
 
   useEffect(() => {
     if (currentUser?.type !== "OfficeAdmin") return;
@@ -2831,17 +2899,25 @@ const Analytics = ({ setActiveTab }) => {
   }, [visits]);
 
   const feedbackRecordsForPrint = useMemo(() => {
-    return filteredFeedbacks.map((feedback) => {
+    return filteredFeedbacks.flatMap((feedback) => {
       const matchedVisit = visitsById.get(feedback?.visitId);
+      const registeredOffice = findOfficeRecordByName(
+        matchedVisit?.office ||
+        feedback?.office ||
+        feedback?.unitOfficeVisited ||
+        feedback?.officeVisited,
+        registeredOffices,
+      );
+
+      // Skip feedback for offices that are not in Firebase.
+      if (!registeredOffice) return [];
 
       return {
         ...feedback,
-        office:
-          matchedVisit?.office ||
-          feedback?.office ||
-          feedback?.unitOfficeVisited ||
-          feedback?.officeVisited ||
-          "Unspecified",
+        // One label per office, whether the record used name or officialName.
+        office: normalizeOfficeName(
+          registeredOffice.name || registeredOffice.officialName,
+        ),
         sex: getVisitSexValue(feedback),
         clientType: getVisitClientTypeValue(feedback),
         age: feedback?.age || matchedVisit?.age || "",
@@ -2878,51 +2954,28 @@ const Analytics = ({ setActiveTab }) => {
         ),
       };
     });
-  }, [filteredFeedbacks, visitsById]);
+  }, [filteredFeedbacks, visitsById, registeredOffices]);
 
   const officeNamesForPrint = useMemo(() => {
+    const onlyOffice =
+      selectedOfficeFilter !== "all"
+        ? selectedOfficeFilter
+        : currentUser?.type === "OfficeAdmin"
+          ? currentUser.originalOffice || currentUser.office
+          : "";
+    const matchedOffice = findOfficeRecordByName(onlyOffice, registeredOffices);
+    const sourceOffices = onlyOffice
+      ? [matchedOffice].filter(Boolean)
+      : registeredOffices;
+
     const officeMap = new Map();
-
-    const addOfficeName = (value) => {
-      if (
-        selectedOfficeFilter !== "all" &&
-        !compareOfficeNames(value, selectedOfficeFilter)
-      ) {
-        return;
-      }
-      const normalized = normalizeOfficeName(value);
-      if (!normalized) return;
-      const key = normalized.toLowerCase();
-      if (!officeMap.has(key)) {
-        officeMap.set(key, normalized);
-      }
-    };
-
-    if (selectedOfficeFilter !== "all") {
-      addOfficeName(selectedOfficeFilter);
-    } else if (currentUser?.type === "OfficeAdmin") {
-      addOfficeName(currentUser.originalOffice || currentUser.office);
-    } else {
-      offices
-        .filter((office) => (office?.role || "").toLowerCase() !== "super")
-        .forEach((office) =>
-          addOfficeName(office?.name || office?.officialName),
-        );
-    }
-
-    filteredVisits.forEach((visit) => addOfficeName(visit?.office));
-    feedbackRecordsForPrint.forEach((feedback) =>
-      addOfficeName(feedback?.office),
-    );
+    sourceOffices.forEach((office) => {
+      const name = normalizeOfficeName(office.name || office.officialName);
+      if (name) officeMap.set(name.toLowerCase(), name);
+    });
 
     return [...officeMap.values()].sort((a, b) => a.localeCompare(b));
-  }, [
-    currentUser,
-    offices,
-    filteredVisits,
-    feedbackRecordsForPrint,
-    selectedOfficeFilter,
-  ]);
+  }, [currentUser, registeredOffices, selectedOfficeFilter]);
 
   const officeAnalyticsRows = useMemo(() => {
     return officeNamesForPrint.map((officeName) => {
@@ -3346,6 +3399,10 @@ const Analytics = ({ setActiveTab }) => {
 
   const exportToExcel = async () => {
     if (isExportingExcel) return;
+    if (!officeNamesForPrint.length) {
+      alert("No registered office is loaded yet. Please try again.");
+      return;
+    }
 
     try {
       setIsExportingExcel(true);

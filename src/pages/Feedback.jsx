@@ -539,7 +539,9 @@ const Feedback = ({ user }) => {
           if (!f) return false;
 
           const hasWrittenFeedback = Boolean(commendation || suggestion);
-          const hasDisplayableFeedback = hasWrittenFeedback || satisfaction !== null;
+          // Manual forms stay listed even with only CC answers filled in.
+          const hasDisplayableFeedback =
+            hasWrittenFeedback || satisfaction !== null || f._raw?.manualEntry === true;
           if (!hasDisplayableFeedback) return false;
 
           const feedbackOffice = f.office || "Unspecified";
@@ -614,6 +616,11 @@ const Feedback = ({ user }) => {
             cc1Rating: f.cc1Rating ?? null,
             cc2Rating: f.cc2Rating ?? null,
             cc3Rating: f.cc3Rating ?? null,
+
+            manualEntry: f._raw?.manualEntry === true,
+            encodedAt: f._raw?.encodedAt || null,
+            visitDateMissing: f._raw?.visitDateMissing === true,
+            visitTimeMissing: f._raw?.visitTimeMissing === true,
 
             // Store original for reference
             originalData: f,

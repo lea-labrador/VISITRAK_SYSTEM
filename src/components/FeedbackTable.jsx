@@ -39,6 +39,12 @@ const FeedbackTable = ({ visitors = [], onViewFull }) => {
                     </p>
 
                     <p className="text-xs text-gray-400 mt-1">{v.date}</p>
+                    {v.manualEntry && (
+                      <p className="text-xs text-gray-400">
+                        Manually encoded:{" "}
+                        {v.encodedAt?.toDate?.().toLocaleString() || "waiting to sync"}
+                      </p>
+                    )}
                     <p className="text-xs text-indigo-600 mt-1 dark:text-indigo-300">
                       Click to view full feedback
                     </p>

@@ -262,8 +262,8 @@ const renderSatisfactionRows = (questionRatings = []) =>
 
 const buildPrintableFeedbackHtml = (visitor) => {
   const visitMoment = visitor.visitDateTime || visitor.createdAt;
-  const visitDate = formatVisitDate(visitMoment);
-  const visitTime = formatVisitTime(visitMoment);
+  const visitDate = visitor.visitDateMissing ? "N/A" : formatVisitDate(visitMoment);
+  const visitTime = visitor.visitTimeMissing ? "N/A" : formatVisitTime(visitMoment);
   const sexValue = normalizeSex(visitor.sex);
   const clientTypeValue = normalizeClientType(visitor.clientType);
   const cc1Value = normalizeCharterChoice(visitor.cc1Rating, 4);
@@ -1051,10 +1051,23 @@ const FeedbackModal = ({ isOpen, onClose, visitor }) => {
               <p className="mt-2 text-sm text-gray-700">
                 Date/Time:{" "}
                 <span className="font-medium text-gray-800">
-                  {formatVisitDate(visitor.visitDateTime || visitor.createdAt)} |{" "}
-                  {formatVisitTime(visitor.visitDateTime || visitor.createdAt)}
+                  {visitor.visitDateMissing
+                    ? "N/A"
+                    : formatVisitDate(visitor.visitDateTime || visitor.createdAt)}{" "}
+                  |{" "}
+                  {visitor.visitTimeMissing
+                    ? "N/A"
+                    : formatVisitTime(visitor.visitDateTime || visitor.createdAt)}
                 </span>
               </p>
+              {visitor.manualEntry && (
+                <p className="mt-1 text-sm text-gray-700">
+                  Manually encoded:{" "}
+                  <span className="font-medium text-gray-800">
+                    {visitor.encodedAt?.toDate?.().toLocaleString() || "Waiting to sync"}
+                  </span>
+                </p>
+              )}
               <p className="mt-1 text-sm text-gray-700">
                 Office:{" "}
                 <span className="font-medium text-gray-800">

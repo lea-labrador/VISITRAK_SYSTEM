@@ -534,6 +534,11 @@ const getExcelYearValue = (record = {}, fallbackDate = null) => {
   return date ? date.getFullYear() : "";
 };
 
+// ExcelJS writes dates as UTC, which showed Philippine times 8 hours early.
+// Shift the value so Excel displays the same clock time the app does.
+const toExcelLocalDate = (date) =>
+  date ? new Date(date.getTime() - date.getTimezoneOffset() * 60000) : "";
+
 const normalizeExcelSheetName = (name, fallback = "Sheet") => {
   const cleaned = toTrimmedText(name)
     .replace(/[:\\/?*[\]]/g, " ")
@@ -1214,8 +1219,8 @@ const addRawDataWorksheet = ({
       getExcelYearValue(record, reportMonthDate),
       index + 1,
       getExcelCellValue(toExcelText(record?.clientType)),
-      date || "",
-      time || "",
+      record?.visitDateMissing ? "" : toExcelLocalDate(date),
+      record?.visitTimeMissing ? "" : toExcelLocalDate(time),
       getExcelCellValue(toExcelText(record?.sex)),
       getExcelCellValue(toExcelText(record?.age)),
       getExcelCellValue(toExcelText(record?.regionOfResidence)),
@@ -2198,13 +2203,20 @@ const Analytics = ({ setActiveTab }) => {
                   d.region ||
                   d.residenceRegion ||
                   d.personalInfo?.regionOfResidence ||
+                  d.surveyDetails?.region ||
                   "",
-                servedBy: d.servedBy || d.staff || d.assistedBy || "",
+                servedBy:
+                  d.servedBy ||
+                  d.staff ||
+                  d.assistedBy ||
+                  d.surveyDetails?.servicedBy ||
+                  "",
                 serviceAvailed:
                   d.serviceAvailed ||
                   d.visitPurpose ||
                   d.purpose ||
                   d.service ||
+                  d.surveyDetails?.servicesAvailed ||
                   "",
                 cc1Rating: getCharterRatingValue(d, 1),
                 cc2Rating: getCharterRatingValue(d, 2),
@@ -2222,6 +2234,8 @@ const Analytics = ({ setActiveTab }) => {
                 suggestion: d.suggestion || d.recommendation || "",
                 createdAt: d.createdAt,
                 manualEntry: d.manualEntry === true,
+                visitDateMissing: d.visitDateMissing === true,
+                visitTimeMissing: d.visitTimeMissing === true,
               };
             });
 
@@ -2275,13 +2289,20 @@ const Analytics = ({ setActiveTab }) => {
                   d.region ||
                   d.residenceRegion ||
                   d.personalInfo?.regionOfResidence ||
+                  d.surveyDetails?.region ||
                   "",
-                servedBy: d.servedBy || d.staff || d.assistedBy || "",
+                servedBy:
+                  d.servedBy ||
+                  d.staff ||
+                  d.assistedBy ||
+                  d.surveyDetails?.servicedBy ||
+                  "",
                 serviceAvailed:
                   d.serviceAvailed ||
                   d.visitPurpose ||
                   d.purpose ||
                   d.service ||
+                  d.surveyDetails?.servicesAvailed ||
                   "",
                 cc1Rating: getCharterRatingValue(d, 1),
                 cc2Rating: getCharterRatingValue(d, 2),
@@ -2299,6 +2320,8 @@ const Analytics = ({ setActiveTab }) => {
                 suggestion: d.suggestion || d.recommendation || "",
                 createdAt: d.createdAt,
                 manualEntry: d.manualEntry === true,
+                visitDateMissing: d.visitDateMissing === true,
+                visitTimeMissing: d.visitTimeMissing === true,
               };
             });
 

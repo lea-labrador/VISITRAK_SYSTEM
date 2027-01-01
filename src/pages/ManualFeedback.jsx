@@ -316,6 +316,17 @@ export const ManualFeedbackForm = ({ user, encoder = null }) => {
     const answeredCount = Object.keys(form.answers).length;
     const ccCount = Object.values(form.cc).filter(Boolean).length;
 
+    // Warn before closing the tab while a save is still being sent.
+    useEffect(() => {
+        if (!saving) return undefined;
+        const warn = (event) => {
+            event.preventDefault();
+            event.returnValue = "";
+        };
+        window.addEventListener("beforeunload", warn);
+        return () => window.removeEventListener("beforeunload", warn);
+    }, [saving]);
+
     /* ---- field updaters ---- */
     const setField = (field, value) => {
         setError("");
@@ -384,6 +395,14 @@ export const ManualFeedbackForm = ({ user, encoder = null }) => {
     const handleSave = async () => {
         // Defence in depth: the page is already Super Admin only.
         if ((!encoder && !isSuperAdminUser(user)) || saving) return;
+
+        // An offline write only waits in memory and is lost if the page closes.
+        if (!navigator.onLine) {
+            setConfirmOpen(false);
+            setError("No internet connection. Not saved yet: reconnect, then press Save again.");
+            topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            return;
+        }
 
         setSaving(true);
         setError("");
@@ -467,6 +486,7 @@ export const ManualFeedbackForm = ({ user, encoder = null }) => {
 
             setConfirmOpen(false);
             setSaved({
+                savedAt: new Date().toLocaleString(),
                 office: officialOfficeName,
                 incomplete: missing.length > 0,
                 missingCount: missing.length,
@@ -928,6 +948,12 @@ export const ManualFeedbackForm = ({ user, encoder = null }) => {
                         </>
                     )}
 
+                    {saving && (
+                        <p className="mb-3 text-xs text-amber-700">
+                            Sending... keep this page open until you see &ldquo;Feedback saved&rdquo;.
+                        </p>
+                    )}
+
                     <div className="flex gap-3">
                         <button
                             type="button"
@@ -961,6 +987,7 @@ export const ManualFeedbackForm = ({ user, encoder = null }) => {
                                 ? ` as an incomplete form (${saved.missingCount} blank item${saved.missingCount !== 1 ? "s" : ""}).`
                                 : "."}
                         </p>
+                        <p className="mt-1 text-xs text-gray-500">Saved on {saved.savedAt}</p>
                         <div className="mt-5 flex gap-3">
                             <button
                                 type="button"
